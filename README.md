@@ -1,6 +1,6 @@
 # Trek site template
 
-A static site for a multi-day hike, before and after the walk. Before: a day-by-day plan with a live map from the real GPX, weather per day, a day simulator and an offline mode for the trail. After: the trip as a story, with pictures and videos on the map, a map that follows the reader, and editing on the page for the people who walked it. Both work in two languages, right-to-left included. The site deploys with [kitshn](https://kit.yarden-zamir.com) as a static site.
+A static site for a multi-day hike, before and after the walk. Before: a day-by-day plan with a live map from the real GPX, weather per day, a day simulator and an offline mode for the trail. After: the trip as a story, with pictures and videos on the map, a map that follows the reader, and editing on the page for the people who walked it. Both work in two languages, right-to-left included. The site deploys with [kitshn](https://kitshn.yarden-zamir.com) as a static site.
 
 Sites built from it:
 

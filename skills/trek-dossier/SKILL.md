@@ -81,10 +81,7 @@ available" until then.
 - A route length far above the trail's means a chaining problem: check `route.start` and gaps.
 - Headless Chrome lays out at 500 px minimum; phone checks and screenshots use that width.
 - kitshn serves the committed `site/` folder. Commit the build before you push.
-- Trip-log editing needs the uploader, which kitshn 2 does not run. On kitshn 2 the page cannot take uploads or
-  edits; change `log/<user>/log.yaml` and push. The KitSHn 1 setup for later reference: list GitHub logins in `trek.json` `"editors"`. Create a GitHub App with the
-  `github-app-setup` skill: callback `https://<hostname>/auth/callback`, permission `emails: read`. Put its
-  client id, client secret and a cookie secret in the `prod` environment as `KITSHN_OAUTH2_PROXY_CLIENT_ID`,
-  `KITSHN_OAUTH2_PROXY_CLIENT_SECRET` and `KITSHN_OAUTH2_PROXY_COOKIE_SECRET`. Then set `"auth": true` and
-  build. `src/build.py` writes `compose.override.yml` with the editors and the oauth2-proxy service; a repo
-  `.env` does nothing under KitSHn. Any GitHub user can sign in; only the editors can edit.
+- The live site is a kitshn Active Site (`kitshn.recipe.ts`): uploads and edits on the trip log page go to its
+  backend at `/_kitshn/*` (the collection `photos`, its uploads, the shared key `edits.<user>`), with no server.
+  Who may upload and edit: a Wire with `use` on the site card on the kitshn map; they sign in at `/_kitshn/login`.
+  `uv run tools/log_pull.py` folds the page's edits into `log/<user>/log.yaml`. Pictures stay in kitshn, not in git.

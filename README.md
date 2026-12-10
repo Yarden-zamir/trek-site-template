@@ -1,6 +1,6 @@
 # Trek site template
 
-A static site for a multi-day hike, before and after the walk. Before: a day-by-day plan with a live map from the real GPX, weather per day, a day simulator and an offline mode for the trail. After: the trip as a story, with pictures and videos on the map, a map that follows the reader, and editing on the page for the people who walked it. Both work in two languages, right-to-left included. The site deploys with [kitshn](https://kitshn.yarden-zamir.com) as a static site.
+A static site for a multi-day hike, before and after the walk. Before: a day-by-day plan with a live map from the real GPX, weather per day, a day simulator and an offline mode for the trail. After: the trip as a story, with pictures and videos on the map, a map that follows the reader, and editing on the page for the people who walked it. Both work in two languages, right-to-left included. The site deploys with [kitshn](https://kitshn.yarden-zamir.com) as an Active Site: static files, plus a small kitshn backend for the uploads and the edits, with no server of its own.
 
 Sites built from it:
 
@@ -35,35 +35,44 @@ Sites built from it:
 - **Pictures and videos** go on the map by their GPS position, or by the time of day when a picture has no position. Pictures on one line of the text sit side by side and fill the row at one height. On a phone they reach both edges of the screen. The lightbox fills the screen and zooms, and videos play in it.
 - **The map beside the story**, on a wide screen or a phone on its side, at the full height of the window. It follows the day being read. "Track the log" flies it to each picture as the reader scrolls.
 - **Reading aids**: a dot rail for the days, a light buzz for each day and each picture on Android, and a glide onto the next day after the finger lifts.
-- **Editing on the page**, for the GitHub logins in `"editors"`. The pencil or a long press opens the editor at that spot. Pictures show in the editor. A selection shows the markdown tokens of the pictures in it. Undo and redo work, and the toolbar stays in view. A long press on a picture sets its caption, its place on the map or the cover, or hides it.
-- **Uploads on the page**: pictures, videos, or a Google Photos zip, read in the browser. The time and place come from the file or its sidecar.
+- **Editing on the page**, for the people with a `use` Wire on the site card in kitshn. The pencil or a long press opens the editor at that spot. Pictures show in the editor. A selection shows the markdown tokens of the pictures in it. Undo and redo work, and the toolbar stays in view. A long press on a picture sets its caption, its place on the map or the cover, or hides it.
+- **Uploads on the page**: pictures, videos, or a Google Photos zip, read in the browser. The time and place come from the file or its sidecar. The browser makes the picture sizes and sends them to the site's kitshn uploads.
 - **A TV**: Google Cast from the foot of the page, and a remote's arrow keys walk the story.
 
 ## How it works
 
-The site is static. A build turns data files into HTML, and three containers serve it:
+A build turns data files into static HTML. kitshn serves it as an Active Site, which adds a small backend at `/_kitshn/*` on the same host:
 
 ```text
 trek.json + content.yaml + log/<user>/log.yaml
         │  src/build.py
         ▼
-site/ (HTML per language, service worker, manifest)   Caddyfile.j2   compose.override.yml
-        │  git push → KitSHn (GitHub Actions → VPS)
+site/ (HTML per language, service worker, manifest)
+        │  git push → kitshn (GitHub Actions → Cloudflare)
         ▼
-┌────────────── the VPS ──────────────────────────────────────────────┐
-│ host Caddy ─unix socket→ site (Caddy)                               │
-│                            ├─ static files                          │
-│                            ├─ /auth/* ─────────→ oauth2-proxy (GitHub) │
-│                            └─ uploads, edits ──→ uploader (Python)  │
-│                                                   pictures, videos, │
-│                                                   edits.json        │
+┌────────────── kitshn site card on place-edge ───────────────────────┐
+│ static files from site/                                             │
+│ /_kitshn/login ─────→ Cloudflare Access (the kitshn sign-in)        │
+│ /_kitshn/uploads ───→ R2: picture sizes and videos                  │
+│ /_kitshn/data/photos → one row per picture or video                 │
+│ /_kitshn/kv/edits.<user> → the edits made on the page               │
 └─────────────────────────────────────────────────────────────────────┘
 ```
 
-- **`src/build.py`** reads `trek.json`, `content.yaml` (the plan) and `log/<user>/log.yaml` (the trip log). It writes the pages for each language into `site/`, the service worker, the manifest, `Caddyfile.j2`, and `compose.override.yml`. The override file holds the editors, the time zone and, when `"auth": true`, the oauth2-proxy service.
-- **The page** is plain JavaScript without a framework: `site/map.js` (the map, the profile, the rail and navigation), `site/log.js` (pictures, the lightbox, the editor, weather, casting) and `site/trip.js` (the plan's weather, simulator and snapshot). Leaflet and leaflet-rotate are in `site/vendor/`.
-- **`uploader/`** is a small Python service with Pillow and ffmpeg. It resizes pictures, remakes videos for the web, makes link preview crops, and keeps the page edits in `edits.json` on a volume. The page lays those edits over the built HTML on load. `tools/log_pull.py` folds them back into `log.yaml`.
-- **Sign-in** is oauth2-proxy with a GitHub App. Anyone can sign in. Only the logins in `"editors"` can edit, which the uploader checks.
+- **`src/build.py`** reads `trek.json`, `content.yaml` (the plan) and `log/<user>/log.yaml` (the trip log). It writes the pages for each language into `site/`, the service worker and the manifest.
+- **The page** is plain JavaScript without a framework: `site/map.js` (the map, the profile, the rail and navigation), `site/log.js` (pictures, the lightbox, the editor, weather, casting, uploads) and `site/trip.js` (the plan's weather, simulator and snapshot). Leaflet and leaflet-rotate are in `site/vendor/`. `log.js` loads the kitshn client from `/_kitshn/sdk.js`; on a host without it (a local file server), the page shows no editing.
+- **Uploads**: the browser reads the time and place (EXIF, a video's `mvhd` and location, or a Google Photos sidecar), makes a 2000 px copy, an 800 px copy and a 200 px square for the map, and sends them to the site's uploads. A video goes up as it was taken, with a poster frame. Each picture or video gets a row in the collection `photos` (row id `<user>-<id>`; the id is the start of the file's SHA-1, so the same file never goes up twice).
+- **Edits** are merge patches of the shared key `edits.<user>`. The page lays them over `log/<user>/photos/edits.json` (a frozen log from the old uploader, if any) and over the built HTML on load. `tools/log_pull.py` folds them back into `log.yaml`.
+- **Sign-in and rights** come from kitshn. Readers need `view` on the card; editors need a Wire with `use`. The link at the foot of the log goes to `/_kitshn/login`.
+- **A frozen log** (pictures from the old uploader) can still ship as static files under `site/log/<user>/photos/` with its `index.json`. The page shows those pictures and the uploaded ones together.
+
+Known limits:
+
+- A video plays as it was taken, because no server remakes it for the web. A phone's HEVC clip may not play in every browser. Safari also needs byte ranges for a video, which kitshn uploads do not answer yet.
+- The original of a picture stays on the phone; the download button gives the 2000 px copy.
+- A file is at most 100 MiB, and all files of the site together at most 1 GiB (the kitshn limits for an Active Site).
+- A cover picture that was uploaded on the page shows no link preview (`og:image`), because an upload has no fixed address. Fold the edits and ship the cover as a static file to get one.
+- HEIC pictures go up only from a browser that reads them (Safari). An iPhone usually turns them into JPEG when the page asks for a picture.
 
 ## Start a new trek
 
@@ -72,7 +81,7 @@ site/ (HTML per language, service worker, manifest)   Caddyfile.j2   compose.ove
 3. Research and build: `uv run tools/all.py` runs doctor, the GPX, the heights, the maps, the build and the checks.
 4. Write the days in `content.yaml` and run `uv run src/build.py`.
 5. Deploy with kitshn: commit `site/` and push `main`. The owner allows the repo in kitshn on the first deploy.
-6. After the walk: write `log/<github-user>/log.yaml` and set `"story"`. Uploads on the page need the uploader, which kitshn 2 does not run.
+6. After the walk: write `log/<user>/log.yaml` and set `"story"`. Give the people who walked it a `use` Wire on the site card in kitshn; they sign in on the page and upload the pictures there.
 
 The `trek-dossier` agent skill in `skills/trek-dossier/SKILL.md` gives the full workflow. To use it, link it with `ln -s $(pwd)/skills/trek-dossier ~/.claude/skills/trek-dossier`.
 
@@ -91,8 +100,7 @@ The `trek-dossier` agent skill in `skills/trek-dossier/SKILL.md` gives the full 
 | `timezone`, `plannedStart`, `tentWindow`, `treeline`, `heatLimit`, `exposed`, `weatherModel` | The settings the weather and the simulator use. |
 | `places`, `sectionMaps` | Words in the text that become map chips, and the section maps. `tools/derive.py` fills both. |
 | `accent`, `cover` | The trail colour, and the plan's cover picture when there is no trip log. |
-| `story` | The GitHub login whose trip log is the front page. |
-| `editors`, `auth` | The GitHub logins that can edit, and whether the sign-in service runs. |
+| `story` | The user name (folder under `log/`) whose trip log is the front page. |
 | `castAppId` | A Google Cast receiver app, registered for `https://<hostname>/?cast=1`. |
 | `repo` | The site's GitHub repo, for the link at the foot of the page. The default is the git remote. |
 | `comments` | giscus comments under the story: `{repo, repoId, category, categoryId}` from https://giscus.app. The repo needs GitHub Discussions and the giscus app. Optional `term` names the thread (default `story`). |
@@ -127,7 +135,7 @@ uv run tools/elevation.py     # heights for every point (resumable)
 uv run tools/derive.py        # places, section maps and defaults into trek.json
 uv run tools/maps.py          # annotated section maps as WebP
 uv run tools/doctor.py        # checks of the config, waypoints, content and GPX, with the fixes
-uv run src/build.py           # the build: pages, service worker, manifest, Caddyfile.j2, compose.override.yml
+uv run src/build.py           # the build: pages, service worker, manifest
 uv run tools/check.py [--url https://host/]   # headless Chrome checks of the page
 uv run tools/links.py [--no-net]   # every link and reference, and whether external pages answer
 uv run tools/all.py [--from build] [--skip maps]   # doctor → GPX → heights → maps → build → doctor → check
@@ -151,9 +159,9 @@ The types set the colours, icons and map layers: Night, Flag, Lodging, Campsite,
 
 ## Deploy
 
-The repo deploys with kitshn 2: `kitshn.config.ts` and `.github/workflows/kitshn.yml`. kitshn serves the committed `site/` folder as a static site. A push to `main` deploys to production. A pull request gets a preview. `kitshn.md` in each trek repo has its notes.
+The repo deploys with kitshn v3: `kitshn.recipe.ts` and `.github/workflows/kitshn.yml`. kitshn serves the committed `site/` folder as an Active Site (`site()` with `kv`, the collection `photos` and `uploads`). A push to `main` deploys to production. A pull request gets a preview with its own empty backend. `kitshn.md` in each trek repo has its notes.
 
-kitshn 2 does not run `compose.yml`, the uploader or the sign-in. On kitshn 2 the page cannot take uploads or edits. To change a story, edit `log/<user>/log.yaml`, run the build and push.
+To change a story by hand, edit `log/<user>/log.yaml`, run the build and push. To keep the edits made on the page in git, run `uv run tools/log_pull.py` first.
 
 The build writes `robots.txt` and `sitemap.xml`, and a canonical link on each page. Only the front page is listed: the plan beside a story and the log copies are `noindex`. A pull request preview is open only to the owner, so search engines do not see it.
 
@@ -161,9 +169,8 @@ The build writes `robots.txt` and `sitemap.xml`, and a canonical link on each pa
 
 - `src/`: `build.py`, `render.py` (the plan), `render_log.py` (the trip log), `head.html` (the styles), `scripts.html`, `sw.js`
 - `site/`: `map.js`, `log.js`, `trip.js`, `vendor/`, and the built files
-- `uploader/`: the upload and edit service
 - `tools/`: the commands above. `research/`: what the research tools write.
-- `kitshn.config.ts`: the kitshn deploy. `container/`, `compose.yml`, `Dockerfile`: the uploader setup, which kitshn 2 does not run
+- `kitshn.recipe.ts`: the kitshn deploy
 - `skills/trek-dossier/`: the agent skill
 - `docs/screenshots/`: the pictures in this README
 

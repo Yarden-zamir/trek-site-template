@@ -6,7 +6,7 @@
 
 Inputs: trek.json (see README), src/head.html, src/body.html, src/scripts.html, src/sw.js,
 site/maps/index.json (written by tools/maps.py, optional).
-Outputs: site/index.html, site/sw.js, site/manifest.webmanifest, site/robots.txt, site/sitemap.xml, Caddyfile.j2.
+Outputs: site/index.html, site/sw.js, site/manifest.webmanifest, site/robots.txt, site/sitemap.xml.
 """
 import hashlib
 import json
@@ -258,20 +258,21 @@ def analytics_tag() -> str:
 
 
 def og_meta(title: str, description: str, cover: dict | None, path: str = "/") -> str:
-    """Open Graph tags, so a shared link shows the title, the blurb and the cover picture. The picture is the
-    uploader's 1200 x 630 crop of the cover (under 300 KB, which WhatsApp insists on), centred where the cover is."""
+    """Open Graph tags, so a shared link shows the title, the blurb and the cover picture. A picture of the log shows as
+    its 800 px copy (<id>.t.jpg), which stays under the 300 KB that WhatsApp insists on.
+    Known limit: only a static picture under site/log/<user>/photos/ has a fixed address; a cover that was uploaded on
+    the page shows no link preview. Revisit when kitshn serves an upload at an address of its own choosing."""
     q = lambda s: str(s).replace('"', "&quot;")
     o = [f'<meta property="og:title" content="{q(title)}">', f'<meta property="og:description" content="{q(description)}">', '<meta property="og:type" content="website">',
          f'<link rel="canonical" href="https://{TREK["hostname"]}{path}">',
          f'<meta property="og:url" content="https://{TREK["hostname"]}{path}">', f'<meta property="og:locale" content="{OG_LOCALE}">', f'<meta property="og:site_name" content="{q(TREK.get("shortName") or PAGE_NAME)}">']
     if cover and cover.get("src"):
         src = cover["src"]
-        if cover.get("photo"):
-            y = re.sub(r"[^\d]", "", str(cover.get("y", "50"))) or "50"
-            src = src[: -len(".jpg")] + ".og.jpg?y=" + y if src.endswith(".jpg") else src
+        if cover.get("photo") and src.endswith(".jpg"):
+            src = src[: -len(".jpg")] + ".t.jpg"
         url = f"https://{TREK['hostname']}{q(src)}"
         o += [f'<meta property="og:image" content="{url}">', f'<meta property="og:image:secure_url" content="{url}">',
-              '<meta property="og:image:type" content="image/jpeg">', '<meta property="og:image:width" content="1200">', '<meta property="og:image:height" content="630">',
+              '<meta property="og:image:type" content="image/jpeg">',
               '<meta name="twitter:card" content="summary_large_image">', f'<meta name="twitter:image" content="{url}">']
     return "\n".join(o) + "\n"
 
@@ -310,7 +311,7 @@ if STORY:
 else:
     (SITE / "index.html").write_text(page)
 
-# trip logs, unlisted: site/log/<user>/ from log/<user>/log.yaml (pictures come from the upload volume at runtime)
+# trip logs, unlisted: site/log/<user>/ from log/<user>/log.yaml (pictures come from photos/index.json and the site's kitshn uploads at runtime)
 if (ROOT / "log").exists():
     from render_log import render as render_log  # noqa: E402
 
@@ -359,42 +360,6 @@ manifest = {
 }
 (SITE / "manifest.webmanifest").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
 
-host = TREK["hostname"]
-# compose.override.yml: the trek's own values for the containers. Compose loads it beside compose.yml by itself; a .env
-# would not do, because KitSHn runs compose with --env-file <its params>, and then compose never reads .env.
-editors = [str(x) for x in TREK.get("editors") or []]
-timezone = TREK.get("timezone") if TREK.get("timezone") not in (None, "auto") else ""
-override: dict = {"services": {"uploader": {"environment": {"LOG_EDITORS": ",".join(editors), "LOG_TZ": timezone}}}}
-if TREK.get("auth"):
-    # GitHub sign-in for editing: oauth2-proxy owns /auth/* on the site, and Caddy sends the editing routes through
-    # forward_auth to it. Anyone with a GitHub account may sign in; who may edit is the uploader's LOG_EDITORS.
-    # The three values are KitSHn params of the repo (KITSHN_OAUTH2_PROXY_CLIENT_ID, _CLIENT_SECRET, _COOKIE_SECRET).
-    override["services"]["oauth2-proxy"] = {
-        "image": "quay.io/oauth2-proxy/oauth2-proxy:v7.15.4",
-        "command": ["--http-address=0.0.0.0:4180", "--provider=github", "--proxy-prefix=/auth",
-                    f"--redirect-url=https://{host}/auth/callback", f"--whitelist-domain={host}", "--reverse-proxy=true",
-                    "--email-domain=*", "--set-xauthrequest=true", "--skip-provider-button=true", "--cookie-secure=true",
-                    "--cookie-samesite=lax", "--cookie-expire=720h", "--cookie-refresh=0", "--upstream=static://202"],
-        "environment": {k: "${%s:?%s is a KitSHn param of the repo}" % (k, k) for k in ("OAUTH2_PROXY_CLIENT_ID", "OAUTH2_PROXY_CLIENT_SECRET", "OAUTH2_PROXY_COOKIE_SECRET")},
-        "restart": "unless-stopped",
-    }
-(ROOT / "compose.override.yml").write_text("# written by src/build.py from trek.json; docker compose loads it beside compose.yml\n" + yaml.safe_dump(override, sort_keys=False, allow_unicode=True))
-(ROOT / ".env").unlink(missing_ok=True)  # the old place for these values, never read in a KitSHn deploy
-(ROOT / "Caddyfile.j2").write_text(
-    '{{ host("' + host + '") }} {\n    reverse_proxy unix//{{ paths.default_socket }}\n'
-    # the host Caddy sees every request with the visitor's address, also the ones an ad blocker keeps from GA.
-    # /var/log/caddy, not KitSHn's paths.logs: that folder is root's and the host Caddy runs as the caddy user.
-    # prod only: KitSHn runs `caddy validate` as root, which creates a missing log file owned by root, and the
-    # caddy user then cannot open it, so the reload fails. The prod files were given to caddy once by hand.
-    # Revisit when KitSHn validates as the caddy user (https://github.com/Yarden-zamir/kitshn/issues/13) and the
-    # logs root is writable for Caddy (https://github.com/Yarden-zamir/kitshn/issues/14). 90 days, then the files go.
-    + '{% if environment == "prod" %}    log {\n        output file /var/log/caddy/{{ deployment | replace("/", "-") }}.access.log {\n'
-    + "            roll_size 20MiB\n            roll_keep 100\n            roll_keep_for 2160h\n        }\n        format json\n    }\n{% endif %}"
-    # a pull request preview is a copy of the site: keep it out of search results
-    + '{% if environment != "prod" %}    header X-Robots-Tag "noindex, nofollow"\n{% endif %}'
-    + "}\n"
-)
-
 # search engines: the front page is the only indexed page (the plan beside a story and the log copies are noindex)
 (SITE / "robots.txt").write_text(f"User-agent: *\nAllow: /\nSitemap: https://{TREK['hostname']}/sitemap.xml\n")
 (SITE / "sitemap.xml").write_text('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
@@ -412,4 +377,4 @@ for p in files:
 build_id = digest.hexdigest()[:12]
 sw = (SRC / "sw.js").read_text().replace("{{PRECACHE}}", json.dumps(precache)).replace("{{SLUG}}", TREK["slug"]).replace("__BUILD__", build_id)
 (SITE / "sw.js").write_text(sw)
-print(f"wrote site/index.html ({len(page) // 1024} KB), site/sw.js (build {build_id}), site/manifest.webmanifest, Caddyfile.j2")
+print(f"wrote site/index.html ({len(page) // 1024} KB), site/sw.js (build {build_id}), site/manifest.webmanifest")

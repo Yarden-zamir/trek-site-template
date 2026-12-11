@@ -1,7 +1,7 @@
 """Render a trip log page (site/log/<user>/index.html) from log/<user>/log.yaml. Imported by build.py.
 
 The log is the trek as it happened: an intro, then one card per day with Log, Pictures, Map and
-Weather tabs (the log opens first). Pictures come from the user's upload folder at runtime (log.js); the text may carry
+Weather tabs (the log opens first). Pictures come from photos/index.json and the site's kitshn uploads at runtime (log.js); the text may carry
 [[map:QUERY|label]] links to the map and [[photo:ID]] pictures placed inline.
 """
 import json
